@@ -1,5 +1,7 @@
 # rust_music_blit
 
+<img width="1872" height="2026" alt="image" src="https://github.com/user-attachments/assets/11bcff16-ba3a-48c2-8ed1-70b0dc426b5f" />
+
 ## Configuration
 
 Config file: `$XDG_CONFIG_HOME/rust_music.yaml`, or
