@@ -1,0 +1,30 @@
+[package]
+name = "rust_music_blit"
+version = "0.1.0"
+edition = "2024"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
+[dependencies]
+blit-ui = { path = "../blit/blit" }
+blit-gui = { path = "../blit/gui" }
+blit-widget = { path = "../blit/widget" }
+blit-gui-widget = { path = "../blit/gui/widget" }
+blit-text-parley = { path = "../blit/gui/text-parley" }
+blit-desktop = { path = "../blit/desktop", default-features = false, features = ["wgpu"] }
+blit-wgpu = { path = "../blit/gui/gpu" }
+wgpu = { version = "31", default-features = false, features = ["std", "vulkan", "wgsl"] }
+image = "0.25.8"
+multitag = "0.4.2"
+notify = "8"
+nucleo-matcher = "0.3.1"
+postcard = { version = "1.2.0", features = ["alloc"] }
+rand = "0.10.4"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+rodio = "0.23.0"
+saphyr = "0.4.1"
+serde = { version = "1.0.229", features = ["derive"] }
+subsecond = "0.7"
+dioxus-devtools = "0.7"
