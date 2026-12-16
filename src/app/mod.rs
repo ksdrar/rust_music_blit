@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use blit::{AnimationOptions, Constraints, Easing, Sides, Size, Tween, Ui};
+use blit::{Constraints, Easing, Sides, Size, Tween, Ui};
 use blit_desktop::{Application, EventLoopProxy, wgpu};
 use blit_gui::{
     color::Color,
@@ -628,21 +628,25 @@ impl App {
         self.cover.drain();
         let want_slide =
             self.state.player_state.is_playing() || self.state.player_state.is_paused();
-        let slide = ui.animate(
-            if want_slide { 1.0 } else { 0.0 },
-            Tween::new(0.15, Easing::EASE_IN_OUT),
-            AnimationOptions::new().initial(0.0),
-        );
+        let slide = ui
+            .animate(
+                if want_slide { 1.0 } else { 0.0 },
+                Tween::new(0.15, Easing::EASE_IN_OUT),
+            )
+            .initial(0.0)
+            .value();
         // the lyrics panel is only shown while the player bar is shown
-        let lyrics_slide = ui.animate(
-            if self.lyrics_open && want_slide {
-                1.0
-            } else {
-                0.0
-            },
-            Tween::new(0.2, Easing::EASE_IN_OUT),
-            AnimationOptions::new().initial(0.0),
-        );
+        let lyrics_slide = ui
+            .animate(
+                if self.lyrics_open && want_slide {
+                    1.0
+                } else {
+                    0.0
+                },
+                Tween::new(0.2, Easing::EASE_IN_OUT),
+            )
+            .initial(0.0)
+            .value();
         let theme = {
             let accents = self.cover.accents();
             self.animations.update(&mut ui, &self.state, accents)

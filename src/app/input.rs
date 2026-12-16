@@ -1,6 +1,6 @@
 use blit::{
     KeyboardEvent, Ui,
-    input::{Key, KeyInput},
+    input::{Key, KeyInput, Modifiers},
 };
 use blit_gui_widget::text_input::{Edit, default_keymap};
 
@@ -13,7 +13,10 @@ use crate::{
 
 impl App {
     pub(crate) fn apply_key(&mut self, ui: &mut Ui<'_, Context>, key: KeyInput) {
-        if key.modifiers.control() || key.modifiers.alt() || key.modifiers.super_key() {
+        if key
+            .modifiers
+            .intersects(Modifiers::CONTROL | Modifiers::ALT | Modifiers::SUPER)
+        {
             return;
         }
         // Escape dismisses the row context menu instead of switching

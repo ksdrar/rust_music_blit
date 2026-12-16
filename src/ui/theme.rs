@@ -1,6 +1,6 @@
 use std::{collections::HashMap, time::Duration};
 
-use blit::{AnimationOptions, Easing, Tween, Ui};
+use blit::{Easing, Tween, Ui};
 
 use blit_gui::color::Color;
 
@@ -82,11 +82,10 @@ impl Animations {
         accents: &HashMap<AlbumId, CoverAccent>,
     ) -> Theme {
         let target = rgb_to_lab(target_accent(state, accents));
-        let tween = Tween::new(ACCENT_TRANSITION.as_secs_f32(), Easing::LINEAR);
-        let options = |v: f32| AnimationOptions::new().initial(v).restart(true);
-        let l = ui.animate(target.0, tween, options(target.0));
-        let a = ui.animate(target.1, tween, options(target.1));
-        let b = ui.animate(target.2, tween, options(target.2));
+        let tween = Tween::new(ACCENT_TRANSITION.as_secs_f32(), Easing::LINEAR).restart(true);
+        let l = ui.animate(target.0, tween).initial(target.0).value();
+        let a = ui.animate(target.1, tween).initial(target.1).value();
+        let b = ui.animate(target.2, tween).initial(target.2).value();
         let animated = lab_to_rgb(l, a, b);
         let (_lightness, chroma, hue) = rgb_to_oklch(animated);
         Theme {
