@@ -97,6 +97,11 @@ impl App {
                 let fx = self.state.shuffle_selected(false);
                 self.apply(fx);
             }
+            MenuAction::ShuffleWithLibrary => {
+                *self.state.entry_mut() = menu.index;
+                let fx = self.state.shuffle_selected(true);
+                self.apply(fx);
+            }
             MenuAction::AddToQueue => self.state.queue.push(menu.id),
             MenuAction::PlayNext => self.state.queue.insert_next(menu.id),
             MenuAction::KeepOnly => {

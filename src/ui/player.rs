@@ -10,6 +10,7 @@ use blit_widget::layout::{Align, Justify, Sizing, flex};
 use crate::{
     domain::models::SongId,
     domain::state::State,
+    material_symbols::MaterialSymbols,
     ui::{ColorExt, cover::CoverCache, hover_wash, song_list::format_artists},
     utils::DurationDisplay,
 };
@@ -134,13 +135,18 @@ fn build_cover(ui: Ui<'_, crate::Context>, state: &State, cover: &mut CoverCache
 }
 /// round icon button (transport controls, speaker): 40px press target
 /// with the glyph centered and a hover wash
-fn icon_button(ui: Ui<'_, crate::Context>, glyph: &str, color: Color, size: f32) -> bool {
+fn icon_button(
+    ui: Ui<'_, crate::Context>,
+    symbol: MaterialSymbols,
+    color: Color,
+    size: f32,
+) -> bool {
     let mut container = ui.layout(flex::row().align(Align::Center).justify(Justify::Center));
 
     let press = container.interact(blit_widget::interact::press());
 
     container.child().insert(
-        Text::new(glyph)
+        Text::new(symbol.get_symbol())
             .style(TextStyle::new().font(FontId(1)).size(size).color(color))
             .options(
                 TextOptions::new()
@@ -278,14 +284,14 @@ fn build_track(
                     .child()
                     .item(flex::item().width(40.0).height(40.0))
                     .ui(),
-                "󰒮",
+                MaterialSymbols::SkipPrevious,
                 foreground,
                 20.0,
             );
             let play_pause_glyph = if state.player_state.is_paused() {
-                "󰐊"
+                MaterialSymbols::PlayArrow
             } else {
-                "󰏤"
+                MaterialSymbols::Pause
             };
             let toggle = icon_button(
                 buttons
@@ -301,7 +307,7 @@ fn build_track(
                     .child()
                     .item(flex::item().width(40.0).height(40.0))
                     .ui(),
-                "󰒭",
+                MaterialSymbols::SkipNext,
                 foreground,
                 20.0,
             );
@@ -373,19 +379,17 @@ fn build_track(
     transport.or(volume_action)
 }
 
-// nerd-font speaker glyph for a volume level (FontId(1) is the
-// RobotoMono Nerd Font stack that carries these glyphs)
-fn volume_icon(volume: f32) -> &'static str {
+fn volume_icon(volume: f32) -> MaterialSymbols {
     let percent = (volume * 100.0).round() as u32;
 
     if percent == 0 {
-        "\u{F075F}"
+        MaterialSymbols::VolumeOff
     } else if percent < 33 {
-        "\u{F057F}"
+        MaterialSymbols::VolumeMute
     } else if percent < 66 {
-        "\u{F0580}"
+        MaterialSymbols::VolumeDown
     } else {
-        "\u{F057E}"
+        MaterialSymbols::VolumeUp
     }
 }
 
@@ -410,9 +414,13 @@ fn build_volume(
             .layout(flex::row().align(Align::Center).gap(8.0))
             .pad(blit::Sides::x(16.0));
         let press = button.interact(blit_widget::interact::press());
-        let lyrics_icon = if lyrics_open { "󰅖" } else { "󰍰" };
+        let lyrics_icon = if lyrics_open {
+            MaterialSymbols::Close
+        } else {
+            MaterialSymbols::Lyrics
+        };
         button.child().insert(
-            Text::new(lyrics_icon)
+            Text::new(lyrics_icon.get_symbol())
                 .style(
                     TextStyle::new()
                         .font(FontId(1))

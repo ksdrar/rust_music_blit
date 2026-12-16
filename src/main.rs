@@ -3,19 +3,22 @@ use blit_desktop::{
     winit::{dpi::LogicalSize, window::WindowAttributes},
 };
 use blit_gui::text::FontId;
-use blit_text_parley::parley::{FontFamilyName, GenericFamily};
+use blit_text_parley::parley::{FontFamilyName, GenericFamily, fontique::Blob};
 
 use crate::{app::App, domain::settings::Settings};
 
 mod app;
 mod context;
 mod domain;
+mod material_symbols;
 mod ui;
 mod utils;
 
 pub use context::Context;
 
 fn main() {
+    configure_pipewire_name();
+
     // no-op unless launched by dx serve --hotpatch, which sets the
     // devserver endpoint env var this connects to
     dioxus_devtools::connect_subsecond();
@@ -36,8 +39,32 @@ fn main() {
     .unwrap();
 }
 
+/// set the name PipeWire's ALSA plugin exposes for this app's stream.
+/// must run before any audio sink is opened; an explicit user value
+/// in PIPEWIRE_ALSA is left untouched
+fn configure_pipewire_name() {
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("PIPEWIRE_ALSA").is_none() {
+        // SAFETY: called first in main before any audio or worker threads
+        // are created, so no other thread observes the environment change
+        unsafe {
+            std::env::set_var(
+                "PIPEWIRE_ALSA",
+                r#"{ application.name="Rust Music" node.name="rust_music" node.description="Rust Music" media.name="Rust Music" }"#,
+            );
+        }
+    }
+}
+
 fn text_backend() -> blit_text_parley::Backend {
-    blit_text_parley::Backend::default()
+    let mut backend = blit_text_parley::Backend::default();
+    backend.fonts.collection.register_fonts(
+        Blob::new(std::sync::Arc::new(
+            material_symbols::MaterialSymbolsFontBytes,
+        )),
+        None,
+    );
+    backend
         .font(
             FontId(0),
             [
@@ -47,9 +74,6 @@ fn text_backend() -> blit_text_parley::Backend {
         )
         .font(
             FontId(1),
-            [
-                FontFamilyName::named("RobotoMono Nerd Font Propo"),
-                FontFamilyName::Generic(GenericFamily::UiMonospace),
-            ],
+            [FontFamilyName::named("Material Symbols Outlined")],
         )
 }

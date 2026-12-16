@@ -21,6 +21,7 @@ use blit_widget::{
 use crate::{
     domain::models::{Song, SongId},
     domain::state::{Section, State},
+    material_symbols::MaterialSymbols,
     ui::{ColorExt, cover::CoverCache, hover_wash, mix_color},
     utils::DurationDisplay,
 };
@@ -55,6 +56,7 @@ pub enum MenuAction {
     AddToQueue,
     PlayNext,
     ShuffleFromHere,
+    ShuffleWithLibrary,
     KeepOnly,
     RemoveFromQueue,
     ClearQueue,
@@ -502,25 +504,67 @@ fn item_at(pos: blit::Point<f32>, rect: (f32, f32, f32, f32), item_count: usize)
 
 /// context-menu entries, referenced by the per-section item lists
 /// below so labels, icons, and actions are written once
-type MenuItem = (&'static str, &'static str, MenuAction);
+type MenuItem = (MaterialSymbols, &'static str, MenuAction);
 
-const PLAY_ONLY: MenuItem = ("󰐍", "Play this only", MenuAction::PlayOnly);
-const PLAY_NEXT: MenuItem = ("󰐑", "Play next", MenuAction::PlayNext);
-const ADD_TO_QUEUE: MenuItem = ("󰐒", "Add to queue", MenuAction::AddToQueue);
-const SHUFFLE: MenuItem = ("󰒝", "Shuffle from here", MenuAction::ShuffleFromHere);
-const KEEP_ONLY: MenuItem = ("󱣭", "Keep this only", MenuAction::KeepOnly);
-const REMOVE_FROM_QUEUE: MenuItem = ("󰐓", "Remove from queue", MenuAction::RemoveFromQueue);
-const CLEAR_QUEUE: MenuItem = ("󰍷", "Clear queue", MenuAction::ClearQueue);
+const PLAY_ONLY: MenuItem = (
+    MaterialSymbols::PlayArrow,
+    "Play this only",
+    MenuAction::PlayOnly,
+);
+const PLAY_NEXT: MenuItem = (
+    MaterialSymbols::QueuePlayNext,
+    "Play next",
+    MenuAction::PlayNext,
+);
+const ADD_TO_QUEUE: MenuItem = (
+    MaterialSymbols::PlaylistAdd,
+    "Add to queue",
+    MenuAction::AddToQueue,
+);
+const SHUFFLE: MenuItem = (
+    MaterialSymbols::Shuffle,
+    "Shuffle from here",
+    MenuAction::ShuffleFromHere,
+);
+const SHUFFLE_WITH_LIBRARY: MenuItem = (
+    MaterialSymbols::QueueMusic,
+    "Shuffle with library",
+    MenuAction::ShuffleWithLibrary,
+);
+const KEEP_ONLY: MenuItem = (
+    MaterialSymbols::Keep,
+    "Keep this only",
+    MenuAction::KeepOnly,
+);
+const REMOVE_FROM_QUEUE: MenuItem = (
+    MaterialSymbols::PlaylistRemove,
+    "Remove from queue",
+    MenuAction::RemoveFromQueue,
+);
+const CLEAR_QUEUE: MenuItem = (
+    MaterialSymbols::ClearAll,
+    "Clear queue",
+    MenuAction::ClearQueue,
+);
 
-const LIBRARY_ITEMS: &[MenuItem] = &[PLAY_ONLY, PLAY_NEXT, ADD_TO_QUEUE, SHUFFLE];
+const LIBRARY_ITEMS: &[MenuItem] = &[
+    PLAY_ONLY,
+    PLAY_NEXT,
+    ADD_TO_QUEUE,
+    SHUFFLE,
+    SHUFFLE_WITH_LIBRARY,
+];
 /// a lone queued song: Play Next / Shuffle / Keep Only / Remove are
-/// no-ops or duplicates of Clear Queue
-const SINGLE_QUEUE_ITEMS: &[MenuItem] = &[PLAY_ONLY, ADD_TO_QUEUE, CLEAR_QUEUE];
+/// no-ops or duplicates of Clear Queue, but Shuffle with library
+/// replaces the queue with the shuffled library
+const SINGLE_QUEUE_ITEMS: &[MenuItem] =
+    &[PLAY_ONLY, ADD_TO_QUEUE, SHUFFLE_WITH_LIBRARY, CLEAR_QUEUE];
 const QUEUE_ITEMS: &[MenuItem] = &[
     PLAY_ONLY,
     PLAY_NEXT,
     ADD_TO_QUEUE,
     SHUFFLE,
+    SHUFFLE_WITH_LIBRARY,
     KEEP_ONLY,
     REMOVE_FROM_QUEUE,
     CLEAR_QUEUE,
@@ -628,14 +672,14 @@ pub fn build_context_menu(
     }
 }
 
-fn menu_item(ui: Ui<'_, crate::Context>, icon: &str, label: &str, hovered: bool) {
+fn menu_item(ui: Ui<'_, crate::Context>, icon: MaterialSymbols, label: &str, hovered: bool) {
     let theme = ui.context().theme;
 
     let mut item = ui
         .layout(flex::row().align(Align::Center).gap(8.0))
         .pad(blit::Sides::xy(8.0, 9.0));
     item.child().insert(cell_text(
-        icon,
+        icon.get_symbol(),
         TextStyle::new().font(FontId(1)).size(14.0).color(theme.fg),
         HorizontalAlign::Left,
     ));

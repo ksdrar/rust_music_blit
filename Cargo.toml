@@ -2,6 +2,7 @@
 name = "rust_music_blit"
 version = "0.1.0"
 edition = "2024"
+build = "build.rs"
 
 [profile.release]
 lto = "thin"

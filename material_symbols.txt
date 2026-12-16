@@ -1,0 +1,19 @@
+# Material Symbols subset used by the UI: name = Rust unicode escape.
+# build.rs downloads only these icons from Google Fonts (FILL@0, TTF).
+play_arrow = \u{e037}
+pause = \u{e034}
+skip_previous = \u{e045}
+skip_next = \u{e044}
+lyrics = \u{ec0b}
+close = \u{e5cd}
+volume_off = \u{e04f}
+volume_mute = \u{e04e}
+volume_down = \u{e04d}
+volume_up = \u{e050}
+queue_play_next = \u{e066}
+playlist_add = \u{e03b}
+shuffle = \u{e043}
+queue_music = \u{e03d}
+keep = \u{f027}
+playlist_remove = \u{eb80}
+clear_all = \u{e0b8}
