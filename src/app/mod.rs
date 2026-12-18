@@ -105,6 +105,13 @@ pub struct App {
     /// last session written to disk (to skip unchanged saves)
     last_session: Option<Session>,
     last_session_save: Instant,
+    /// pointer is currently dragging the progress bar (audio is paused
+    /// while scrubbing if it was playing)
+    progress_dragging: bool,
+    progress_was_playing: bool,
+    /// optimistic progress fraction shown while dragging, before the
+    /// single seek committed on release
+    progress_scrub: Option<f32>,
 }
 
 fn section_index(section: Section) -> usize {
@@ -278,6 +285,9 @@ impl App {
             session_ready: false,
             last_session: None,
             last_session_save: Instant::now(),
+            progress_dragging: false,
+            progress_was_playing: false,
+            progress_scrub: None,
         }
     }
 
@@ -604,6 +614,45 @@ impl App {
                 }
                 Effect::SetVolume(v) => self.player.set_volume(v),
             }
+        }
+    }
+
+    fn progress_target(&self, fraction: f32) -> Duration {
+        let duration = self
+            .state
+            .player_state
+            .id()
+            .and_then(|id| self.state.library.song(id))
+            .map(|song| song.duration)
+            .unwrap_or_default();
+        duration.mul_f32(fraction.clamp(0.0, 1.0))
+    }
+
+    fn begin_progress_drag(&mut self) {
+        if self.progress_dragging {
+            return;
+        }
+        self.progress_dragging = true;
+        self.progress_was_playing = self.state.player_state.is_playing();
+        if self.progress_was_playing {
+            self.player.pause();
+        }
+    }
+
+    fn seek_to(&mut self, target: Duration) {
+        if self.state.player_state.is_paused() && self.player.is_finished() {
+            let path = self
+                .state
+                .player_state
+                .id()
+                .and_then(|id| self.state.library.song(id).map(|song| song.path.clone()));
+            if let Some(path) = path
+                && self.player.play(&path, true).is_ok()
+            {
+                self.player.seek(target);
+            }
+        } else {
+            self.player.seek(target);
         }
     }
 
@@ -936,8 +985,10 @@ impl App {
             slide,
             position,
             self.lyrics_open,
+            self.progress_scrub,
         );
 
+        let mut progress_held = false;
         if let Some(action) = player_action {
             let fx = match action {
                 PlayerAction::ToggleLyrics => {
@@ -945,12 +996,36 @@ impl App {
                     None
                 }
                 PlayerAction::SetVolume(fraction) => Some(self.state.set_volume(fraction)),
+                PlayerAction::SetProgress { fraction, held } => {
+                    progress_held = held;
+                    let fraction = fraction.clamp(0.0, 1.0);
+                    if held {
+                        self.begin_progress_drag();
+                        self.progress_scrub = Some(fraction);
+                    } else if self.progress_dragging {
+                        self.progress_scrub = Some(fraction);
+                    } else {
+                        let target = self.progress_target(fraction);
+                        self.seek_to(target);
+                    }
+                    None
+                }
                 PlayerAction::ToggleMute => Some(self.state.toggle_mute()),
                 PlayerAction::SeekBackward => self.state.seek_backward(position),
                 PlayerAction::TogglePause => self.state.toggle_pause(),
                 PlayerAction::PlayNext => self.state.play_next(),
             };
             self.apply(fx);
+        }
+        if self.progress_dragging && !progress_held {
+            self.progress_dragging = false;
+            if let Some(fraction) = self.progress_scrub.take() {
+                let target = self.progress_target(fraction);
+                self.seek_to(target);
+            }
+            if self.progress_was_playing && self.state.player_state.is_playing() {
+                self.player.resume();
+            }
         }
 
         // row context menu (right-click), rendered over the list and

@@ -310,12 +310,14 @@ impl State {
 
     /// 's' (shuffle the current list from the selected song) and 'S'
     /// (shuffle the whole library): library/search sources are borrowed
-    /// and the queue shuffles in place
+    /// and the queue shuffles in place. Shuffling always starts playing,
+    /// except when the selected song is already playing, in which case
+    /// its progress continues untouched (a paused current song resumes).
     pub fn shuffle_selected(&mut self, whole_library: bool) -> Option<Effect> {
         if self.library.is_empty() {
             return None;
         }
-        let paused = self.player_state.is_paused();
+        let current = self.player_state.id();
         let start = match self.selected_song() {
             Some(id) => id,
             None if whole_library => self.library.all_ids().first().copied()?,
@@ -333,7 +335,18 @@ impl State {
             let source = &self.search.results;
             self.queue.shuffle_with(start, source);
         }
-        Some(self.start(start, paused))
+        if current == Some(start) {
+            match self.player_state {
+                PlayerState::Playing(_) => None,
+                PlayerState::Paused(_) => {
+                    self.player_state = PlayerState::Playing(start);
+                    Some(Effect::Resume)
+                }
+                PlayerState::Idle => Some(self.start(start, false)),
+            }
+        } else {
+            Some(self.start(start, false))
+        }
     }
 
     pub fn seek_backward(&mut self, position: Duration) -> Option<Effect> {
@@ -594,12 +607,39 @@ mod tests {
         s.player_state = PlayerState::Idle;
         let source: Vec<SongId> = (0..6).map(id).collect();
         s.library_entry = 4;
-        s.shuffle_selected(false);
+        assert_eq!(s.shuffle_selected(false), Some(Effect::Play(id(4), false)));
+        assert_eq!(s.player_state, PlayerState::Playing(id(4)));
         assert_eq!(s.queue.songs[0], id(4));
         assert_eq!(s.queue.current, Some(0));
         let mut sorted = s.queue.songs.clone();
         sorted.sort_by_key(|x| x.0);
         assert_eq!(sorted, source);
+    }
+
+    #[test]
+    fn shuffle_preserves_progress_when_current_song_stays_first_and_always_plays() {
+        let mut s = state(4);
+        s.library_entry = 2;
+        s.queue.songs = (0..4).map(id).collect();
+        s.queue.current = Some(2);
+        s.player_state = PlayerState::Playing(id(2));
+
+        // selected song is already playing: no restart half-way through
+        assert_eq!(s.shuffle_selected(true), None);
+        assert_eq!(s.player_state, PlayerState::Playing(id(2)));
+        assert_eq!(s.queue.songs[0], id(2));
+        assert_eq!(s.queue.current, Some(0));
+
+        // same song paused mid-track resumes instead of restarting
+        s.player_state = PlayerState::Paused(id(2));
+        assert_eq!(s.shuffle_selected(true), Some(Effect::Resume));
+        assert_eq!(s.player_state, PlayerState::Playing(id(2)));
+
+        // a different selected song starts playing even if the old one was paused
+        s.library_entry = 1;
+        s.player_state = PlayerState::Paused(id(2));
+        assert_eq!(s.shuffle_selected(false), Some(Effect::Play(id(1), false)));
+        assert_eq!(s.player_state, PlayerState::Playing(id(1)));
     }
     #[test]
     fn track_finish_advances_then_pauses_at_queue_end() {

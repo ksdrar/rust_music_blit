@@ -5,7 +5,9 @@ use blit_gui::{
     style::{Border, BorderRadius, Fill},
     text::{FontId, HorizontalAlign, Text, TextOptions, TextOverflow, TextStyle, VerticalAlign},
 };
-use blit_widget::layout::{Align, Justify, Sizing, flex};
+use blit_widget::layout::{
+    Align, Justify, Sizing, absolute, absolute::Anchor, absolute::Sizing as PlaceSizing, flex,
+};
 
 use crate::{
     domain::models::SongId,
@@ -21,6 +23,7 @@ pub const BAR_HEIGHT: f32 = 96.0;
 #[derive(Clone, Copy, PartialEq)]
 pub enum PlayerAction {
     SetVolume(f32),
+    SetProgress { fraction: f32, held: bool },
     ToggleMute,
     SeekBackward,
     TogglePause,
@@ -35,6 +38,7 @@ pub fn build_player(
     slide: f32,
     position: std::time::Duration,
     lyrics_open: bool,
+    progress_scrub: Option<f32>,
 ) -> Option<PlayerAction> {
     if slide <= 0.0 {
         return None;
@@ -113,6 +117,7 @@ pub fn build_player(
                 id,
                 position,
                 lyrics_open,
+                progress_scrub,
             );
         }
     }
@@ -167,6 +172,7 @@ fn build_track(
     id: SongId,
     position: std::time::Duration,
     lyrics_open: bool,
+    progress_scrub: Option<f32>,
 ) -> Option<PlayerAction> {
     let song = state.library.song(id)?;
     let theme = ui.context().theme;
@@ -176,6 +182,10 @@ fn build_track(
     } else {
         (position.as_secs_f32() * 100.0 / song.duration.as_secs_f32()).min(100.0)
     };
+    let display_fraction = progress_scrub.unwrap_or(percentage / 100.0).clamp(0.0, 1.0);
+    let display_position = progress_scrub
+        .map(|fraction| song.duration.mul_f32(fraction.clamp(0.0, 1.0)))
+        .unwrap_or(position);
 
     // the transport+progress column is 2/5 of the player container
     // width and centered in the window: the text column is sized so
@@ -264,6 +274,7 @@ fn build_track(
     }
 
     let transport;
+    let progress_action;
     {
         let mut controls = columns.child().item(flex::item().width(controls_w)).layout(
             flex::column()
@@ -328,7 +339,7 @@ fn build_track(
 
         let elapsed = progress_row
             .scratch()
-            .fmt(format_args!("{}", DurationDisplay(position)));
+            .fmt(format_args!("{}", DurationDisplay(display_position)));
         progress_row.child().insert(
             Text::new(&elapsed)
                 .style(TextStyle::new().size(12.0).weight(500).color(foreground))
@@ -336,31 +347,15 @@ fn build_track(
         );
 
         {
-            let mut progress = progress_row
-                .child()
-                .item(flex::item().grow().height(4.0))
-                .layout(flex::row().align(Align::Stretch));
-
-            progress
-                .child()
-                .item(flex::item().grow().weight((percentage / 100.0).max(0.001)))
-                .insert(
-                    Rectangle::new()
-                        .background(Fill::Solid(foreground))
-                        .radius(BorderRadius::all(3.0)),
-                );
-            progress
-                .child()
-                .item(
-                    flex::item()
-                        .grow()
-                        .weight(((100.0 - percentage) / 100.0).max(0.001)),
-                )
-                .insert(
-                    Rectangle::new()
-                        .background(Fill::Solid(theme.fg.with_alpha(0.1)))
-                        .radius(BorderRadius::all(3.0)),
-                );
+            let fraction = progress_bar(
+                progress_row
+                    .child()
+                    .item(flex::item().grow().height(12.0))
+                    .ui(),
+                display_fraction,
+            );
+            progress_action =
+                fraction.map(|(fraction, held)| PlayerAction::SetProgress { fraction, held });
         }
 
         let total = progress_row
@@ -376,7 +371,7 @@ fn build_track(
     columns.child().item(flex::item().grow()).insert(());
     let volume_action = build_volume(columns.child().ui(), state, lyrics_open);
 
-    transport.or(volume_action)
+    transport.or(progress_action).or(volume_action)
 }
 
 fn volume_icon(volume: f32) -> MaterialSymbols {
@@ -474,6 +469,78 @@ fn build_volume(
     } else {
         fraction.map(PlayerAction::SetVolume)
     }
+}
+
+// progress bar: click or drag seeks; the active and inactive track
+// segments touch, and a circular thumb overlays the split while
+// hovered or dragged; returns the pointer fraction while it is down
+fn progress_bar(ui: Ui<'_, crate::Context>, progress: f32) -> Option<(f32, bool)> {
+    const THUMB: f32 = 10.0;
+
+    let mut container = ui.layout(flex::row().align(Align::Center));
+
+    let press = container.interact(blit_widget::interact::press());
+    let area = container.area();
+    if press.clicked {
+        // repaint once with the elapsed label updated from the seek
+        container.request_frame();
+    }
+
+    let pointer_fraction = press
+        .contact
+        .and_then(|contact| container.contact_position(contact))
+        .zip(area)
+        .map(|(position, area)| ((position.x - area.x) / area.width.max(1.0)).clamp(0.0, 1.0));
+
+    let percent = pointer_fraction.unwrap_or(progress).clamp(0.0, 1.0);
+
+    let accent = container.context().theme.fg;
+    let track = accent.with_alpha(0.1);
+
+    container
+        .child()
+        .item(flex::item().grow().weight(percent.max(0.001)).height(4.0))
+        .insert(
+            Rectangle::new()
+                .background(Fill::Solid(accent))
+                .radius(BorderRadius::all(2.0)),
+        );
+    container
+        .child()
+        .item(
+            flex::item()
+                .grow()
+                .weight((1.0 - percent).max(0.001))
+                .height(4.0),
+        )
+        .insert(
+            Rectangle::new()
+                .background(Fill::Solid(track))
+                .radius(BorderRadius::all(2.0)),
+        );
+
+    if (press.hovered || press.contact.is_some())
+        && let Some(area) = area
+    {
+        let id = container.id();
+        let mut thumb = container.child().place(
+            id,
+            absolute::place()
+                .target_anchor(Anchor::TopLeft)
+                .child_anchor(Anchor::TopLeft)
+                .x(percent * area.width - THUMB / 2.0)
+                .y((area.height - THUMB) / 2.0)
+                .width(PlaceSizing::Fixed(THUMB))
+                .height(PlaceSizing::Fixed(THUMB)),
+        );
+        thumb.insert(
+            Rectangle::new()
+                .background(Fill::Solid(accent))
+                .radius(BorderRadius::all(THUMB / 2.0)),
+        );
+    }
+
+    pointer_fraction.map(|fraction| (fraction, press.active))
 }
 
 // volume bar: click or drag sets the volume, the
