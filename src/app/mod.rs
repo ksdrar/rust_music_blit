@@ -102,9 +102,6 @@ pub struct App {
     /// true once the saved session has been restored and state can be
     /// persisted again
     session_ready: bool,
-    /// last session written to disk (to skip unchanged saves)
-    last_session: Option<Session>,
-    last_session_save: Instant,
     /// pointer is currently dragging the progress bar (audio is paused
     /// while scrubbing if it was playing)
     progress_dragging: bool,
@@ -283,8 +280,6 @@ impl App {
             lyrics_disk: LyricsDiskCache::load(settings.lyrics_cache_path.clone()),
             pending_session: Session::load(&settings.session_path),
             session_ready: false,
-            last_session: None,
-            last_session_save: Instant::now(),
             progress_dragging: false,
             progress_was_playing: false,
             progress_scrub: None,
@@ -309,34 +304,6 @@ impl App {
         } else {
             let fx = self.state.on_play_failed();
             self.apply(fx);
-        }
-    }
-
-    /// write the current queue, player position and volume when they
-    /// changed: structural changes and paused seeks save immediately,
-    /// playing positions at most once per second (Drop writes the
-    /// final position on exit)
-    fn persist_session(&mut self) {
-        if !self.session_ready {
-            return;
-        }
-        let snapshot = Session::capture(&self.state, self.player.position());
-        let Some(prev) = &self.last_session else {
-            snapshot.save(&self.settings.session_path);
-            self.last_session = Some(snapshot);
-            self.last_session_save = Instant::now();
-            return;
-        };
-        if *prev == snapshot {
-            return;
-        }
-        if !prev.same_playback(&snapshot)
-            || !self.state.player_state.is_playing()
-            || self.last_session_save.elapsed() >= Duration::from_secs(1)
-        {
-            snapshot.save(&self.settings.session_path);
-            self.last_session = Some(snapshot);
-            self.last_session_save = Instant::now();
         }
     }
 
@@ -1102,7 +1069,6 @@ impl App {
         if self.play_failed_pending {
             root.request_frame();
         }
-        self.persist_session();
     }
 
     // the search-bar shell: height-constrained pill with a
@@ -1199,13 +1165,12 @@ impl App {
 
 impl Drop for App {
     fn drop(&mut self) {
+        // window close and Q quit both drop the App after the final build
         if !self.session_ready {
             return;
         }
         let snapshot = Session::capture(&self.state, self.player.position());
-        if self.last_session.as_ref() != Some(&snapshot) {
-            snapshot.save(&self.settings.session_path);
-        }
+        snapshot.save(&self.settings.session_path);
     }
 }
 

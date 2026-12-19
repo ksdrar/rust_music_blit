@@ -51,17 +51,6 @@ impl Session {
         }
     }
 
-    /// whether both sessions hold the same queue, current song and
-    /// volume settings, ignoring the playback position
-    pub fn same_playback(&self, other: &Self) -> bool {
-        self.queue == other.queue
-            && self.queue_current == other.queue_current
-            && self.queue_entry == other.queue_entry
-            && self.player == other.player
-            && self.volume == other.volume
-            && self.last_volume == other.last_volume
-    }
-
     pub fn load(path: &Path) -> Option<Self> {
         let bytes = std::fs::read(path).ok()?;
         let body = bytes.strip_prefix(MAGIC)?;
