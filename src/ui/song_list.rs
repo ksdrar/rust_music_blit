@@ -38,6 +38,39 @@ pub enum ScrollRequest {
     EnsureVisible,
 }
 
+/// where the list should scroll to keep `selected` visible above the
+/// bottom fade strip. The incoming scroll offset is clamped to the new
+/// content's maximum because `ScrollList` clamps automatically when the
+/// row count shrinks (e.g. removing the last queued song): using the old
+/// out-of-range offset would scroll an extra row and hide the new last
+/// selected row.
+fn ensure_visible_target(
+    scroll_px: f32,
+    viewport_height: f32,
+    count: usize,
+    selected: usize,
+    trailing_space: bool,
+) -> (f32, f32) {
+    let content_px = count as f32 * ROW_HEIGHT
+        + if trailing_space && count > 0 {
+            REVEAL_GAP
+        } else {
+            0.0
+        };
+    let max_scroll = (content_px - viewport_height).max(0.0);
+    let scroll_px = scroll_px.clamp(0.0, max_scroll);
+    let top = selected as f32 * ROW_HEIGHT;
+    let bottom = top + ROW_HEIGHT;
+    let want = if top < scroll_px {
+        top
+    } else if bottom + REVEAL_GAP > scroll_px + viewport_height {
+        bottom + REVEAL_GAP - viewport_height
+    } else {
+        scroll_px
+    };
+    (scroll_px, want.clamp(0.0, max_scroll))
+}
+
 /// a right-click context menu opened over a row: list index + song
 /// at open time, and the cursor position to anchor the panel to
 #[derive(Clone, Copy)]
@@ -256,24 +289,13 @@ pub fn build_song_list(
         ScrollRequest::EnsureVisible => {
             if let Some(selected) = selected {
                 let (first, within) = scroll.position();
-                let scroll_px = first as f32 * ROW_HEIGHT + within;
-                let content_px = count as f32 * ROW_HEIGHT
-                    + if trailing_space && count > 0 {
-                        REVEAL_GAP
-                    } else {
-                        0.0
-                    };
-                let max_scroll = (content_px - viewport_height).max(0.0);
-                let top = selected as f32 * ROW_HEIGHT;
-                let bottom = top + ROW_HEIGHT;
-                let want = if top < scroll_px {
-                    top
-                } else if bottom + REVEAL_GAP > scroll_px + viewport_height {
-                    bottom + REVEAL_GAP - viewport_height
-                } else {
-                    scroll_px
-                };
-                let new_px = want.clamp(0.0, max_scroll);
+                let (scroll_px, new_px) = ensure_visible_target(
+                    first as f32 * ROW_HEIGHT + within,
+                    viewport_height,
+                    count,
+                    selected,
+                    trailing_space,
+                );
                 if (new_px - scroll_px).abs() > 0.01 {
                     let row = (new_px / ROW_HEIGHT).floor();
                     let within = new_px - row * ROW_HEIGHT;
@@ -894,7 +916,7 @@ fn build_row_cover(
 
 #[cfg(test)]
 mod tests {
-    use super::format_artists;
+    use super::{REVEAL_GAP, ROW_HEIGHT, ensure_visible_target, format_artists};
 
     #[test]
     fn artists_split_on_semicolons_join_with_comma_and_ampersand() {
@@ -906,5 +928,33 @@ mod tests {
         assert_eq!(&*format_artists("A;"), "A");
         assert_eq!(&*format_artists(""), "");
         assert_eq!(&*format_artists("A & B"), "A & B");
+    }
+
+    #[test]
+    fn removing_last_row_of_full_queue_does_not_over_scroll() {
+        let viewport = 800.0;
+        let old_count = 50;
+        let new_count = old_count - 1;
+        let old_max = old_count as f32 * ROW_HEIGHT + REVEAL_GAP - viewport;
+        let new_max = new_count as f32 * ROW_HEIGHT + REVEAL_GAP - viewport;
+        // old scroll offset is past the new maximum: ScrollList clamps
+        // it automatically, and ensure-visible must not add another shift
+        let (current, target) =
+            ensure_visible_target(old_max, viewport, new_count, new_count - 1, true);
+        assert_eq!(current, new_max);
+        assert_eq!(target, new_max);
+    }
+
+    #[test]
+    fn ensure_visible_reveals_row_with_reveal_gap() {
+        let viewport = 500.0;
+        // selected row top 576 / bottom 640 below viewport bottom 600
+        let (current, target) = ensure_visible_target(100.0, viewport, 20, 9, true);
+        assert_eq!(current, 100.0);
+        assert_eq!(target, 640.0 + REVEAL_GAP - viewport);
+        // selected row top 128 above viewport top 300
+        let (current, target) = ensure_visible_target(300.0, viewport, 20, 2, true);
+        assert_eq!(current, 300.0);
+        assert_eq!(target, 128.0);
     }
 }
