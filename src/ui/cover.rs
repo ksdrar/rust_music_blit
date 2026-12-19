@@ -19,11 +19,12 @@ use blit_gui::{
 };
 use blit_widget::layout::{Align, Justify, flex};
 use image::GenericImageView as _;
+use material_color_utilities::{Quantizer as _, QuantizerCelebi, Score};
 
 use crate::domain::models::{AlbumId, Library};
 use crate::domain::state::Section;
 
-use crate::ui::theme::{CoverAccent, DEFAULT_ACCENT, chroma_fraction, rgb_to_oklch};
+use crate::ui::theme::{CoverAccent, DEFAULT_ACCENT, rgb_to_oklch};
 
 /// Album covers, keyed by AlbumId (one decode per album).
 ///
@@ -50,7 +51,6 @@ pub struct CoverCache {
     results: Receiver<WorkerMsg>,
     tick: u64,
     next_gen: u64,
-    uploads_this_frame: usize,
     last_retain_key: Option<RetainKey>,
 }
 
@@ -63,10 +63,10 @@ pub type RetainKey = (Section, u64, usize, usize, Option<AlbumId>, usize);
 const MAX_CACHED_COVERS: usize = 192;
 /// decoded-but-not-yet-uploaded slots kept outside the retain window
 const MAX_READY_SLOTS: usize = 48;
-/// max texture uploads per frame on the UI thread (urgent bypasses):
-/// bounds the first-scroll-through-a-region upload burst
-const MAX_UPLOADS_PER_FRAME: usize = 4;
-const THUMB_MAX: u32 = 192;
+/// thumbnail size; the player's 64px cover is 128 physical pixels at 2x
+const THUMB_MAX: u32 = 128;
+/// max source pixels sampled per side for accent color extraction
+const SAMPLE_MAX: u32 = 64;
 
 struct CacheEntry {
     handle: ImageHandle,
@@ -106,7 +106,7 @@ impl CoverCache {
         let workers = std::thread::available_parallelism()
             .map(|n| n.get())
             .unwrap_or(4)
-            .clamp(2, 8);
+            .clamp(2, 16);
         queue.live.store(workers, Ordering::Relaxed);
         for i in 0..workers {
             let spawned = std::thread::Builder::new()
@@ -132,7 +132,6 @@ impl CoverCache {
             results,
             tick: 0,
             next_gen: 0,
-            uploads_this_frame: 0,
             last_retain_key: None,
         }
     }
@@ -154,7 +153,6 @@ impl CoverCache {
     /// (pruned and re-issued while in flight) are dropped.
     pub fn drain(&mut self) {
         self.queue.wake_pending.store(false, Ordering::Relaxed);
-        self.uploads_this_frame = 0;
         while let Ok(msg) = self.results.try_recv() {
             match msg {
                 WorkerMsg::Ready {
@@ -243,13 +241,6 @@ impl CoverCache {
         }
         match self.slots.get(&album) {
             Some(Slot::Ready(_)) => {
-                if !urgent && self.uploads_this_frame >= MAX_UPLOADS_PER_FRAME {
-                    // decoded but throttled: schedule a retry next frame
-                    // (nothing else may wake the loop once workers idle)
-                    ui.request_frame();
-                    return None;
-                }
-                self.uploads_this_frame += 1;
                 let Some(Slot::Ready(data)) = self.slots.remove(&album) else {
                     unreachable!()
                 };
@@ -526,13 +517,15 @@ fn read_cover_bytes(path: &Path) -> Option<Vec<u8>> {
         .map(|c| c.data)
 }
 
-/// Decode embedded art to a <=256px premultiplied RGBA thumbnail plus
+/// Decode embedded art to a <=128px premultiplied RGBA thumbnail plus
 /// its accent color. Premultiplication happens here, on a worker:
 /// blit's wgpu backend premultiplies straight RGBA per pixel on the
 /// UI thread inside `create_image`, so we hand it premultiplied data.
 /// The integer math matches blit's exactly ((c * a) / 255 truncated).
-/// The accent is sampled from the straight-alpha pixels first, since
-/// premultiplied values would darken semi-transparent art.
+/// The accent uses material-color-utilities' quantize/score pipeline on
+/// a small grid sampled from the already-decoded pixels (skipping
+/// transparent pixels and picking the dominant scored color), avoiding a
+/// second full image decode and full-resolution quantization.
 pub(crate) fn decode_cover(bytes: &[u8]) -> Option<(ImageData, CoverAccent)> {
     let mut limits = image::Limits::default();
     // the default is 512 MiB *per decode*; with up to 8 workers in
@@ -544,8 +537,9 @@ pub(crate) fn decode_cover(bytes: &[u8]) -> Option<(ImageData, CoverAccent)> {
         .ok()?;
     reader.limits(limits);
     let img = reader.decode().ok()?;
-    // thumbnail() would upscale a 64px cover to 256px; keep small art
-    // at native size and let the GPU's fit scaling handle display
+    let accent = accent_from_image(&img).unwrap_or(CoverAccent { hue: default_hue() });
+    // thumbnail() would upscale a small cover; keep it at native size
+    // and let the GPU's fit scaling handle display
     let img = if img.width() <= THUMB_MAX && img.height() <= THUMB_MAX {
         img
     } else {
@@ -553,7 +547,6 @@ pub(crate) fn decode_cover(bytes: &[u8]) -> Option<(ImageData, CoverAccent)> {
     };
     let (width, height) = img.dimensions();
     let mut rgba = img.to_rgba8();
-    let accent = average_rgba(rgba.as_raw(), width, height);
     premultiply(rgba.as_mut());
     Some((
         ImageData::new(
@@ -564,6 +557,44 @@ pub(crate) fn decode_cover(bytes: &[u8]) -> Option<(ImageData, CoverAccent)> {
         ),
         accent,
     ))
+}
+
+/// quantize/score a strided grid of opaque pixels from the decoded
+/// image, matching `source_color_from_image`'s scoring (128 colors,
+/// desired 4, Google Blue fallback, filtering enabled) on a bounded
+/// sample instead of re-decoding and quantizing every source pixel
+fn accent_from_image(img: &image::DynamicImage) -> Option<CoverAccent> {
+    let (width, height) = img.dimensions();
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let step_x = width.div_ceil(SAMPLE_MAX).max(1);
+    let step_y = height.div_ceil(SAMPLE_MAX).max(1);
+    let mut pixels =
+        Vec::with_capacity((width.div_ceil(step_x) * height.div_ceil(step_y)) as usize);
+    for y in (0..height).step_by(step_y as usize) {
+        for x in (0..width).step_by(step_x as usize) {
+            let p = img.get_pixel(x, y).0;
+            if p[3] == 255 {
+                pixels.push(0xFF00_0000 | (p[0] as u32) << 16 | (p[1] as u32) << 8 | p[2] as u32);
+            }
+        }
+    }
+    if pixels.is_empty() {
+        return None;
+    }
+    let mut quantizer = QuantizerCelebi::new();
+    let result = quantizer.quantize(&pixels, 128);
+    let source = Score::score_with_options(
+        result.color_to_count.iter().map(|(&c, &n)| (c, n)),
+        4,
+        0xFF4285F4,
+        true,
+    );
+    let argb = source.first().copied()?;
+    Some(CoverAccent {
+        hue: hue_of(color_from_argb(argb)),
+    })
 }
 
 fn premultiply(rgba: &mut [u8]) {
@@ -578,15 +609,7 @@ fn premultiply(rgba: &mut [u8]) {
     }
 }
 
-/// relative chroma (fraction of the gamut maximum) below which a
-/// sampled color counts as grey: its hue is quantization noise there
-const GREY_SATURATION: f32 = 0.05;
-
-fn is_grey(color: Color) -> bool {
-    chroma_fraction(color) < GREY_SATURATION
-}
-
-/// hue of the default accent, used when a cover has no usable hue
+/// hue of the default accent, used when a cover has no usable color
 fn default_hue() -> f32 {
     rgb_to_oklch(DEFAULT_ACCENT)
         .2
@@ -598,78 +621,18 @@ fn hue_of(color: Color) -> f32 {
     rgb_to_oklch(color).2.to_degrees().rem_euclid(360.0)
 }
 
-// hue of the average sampled pixel (straight alpha, stride = width*4);
-// a (near-)greyscale average takes the hue of the largest non-grey
-// color in the image instead, falling back to the default accent's hue
-fn average_rgba(bytes: &[u8], width: u32, height: u32) -> CoverAccent {
-    if width == 0 || height == 0 {
-        return CoverAccent { hue: default_hue() };
-    }
-    let (width, height) = (width as usize, height as usize);
-    let row_step = (height / 48).max(1);
-    let col_step = (width / 48).max(1);
-    let (mut r, mut g, mut b, mut n) = (0u64, 0u64, 0u64, 0u64);
-    let mut samples: Vec<[u8; 3]> = Vec::new();
-    for y in (0..height).step_by(row_step) {
-        for x in (0..width).step_by(col_step) {
-            let i = (y * width + x) * 4;
-            let Some(pixel) = bytes.get(i..i + 4) else {
-                continue;
-            };
-            if pixel[3] < 200 {
-                continue;
-            }
-            samples.push([pixel[0], pixel[1], pixel[2]]);
-            r += pixel[0] as u64;
-            g += pixel[1] as u64;
-            b += pixel[2] as u64;
-            n += 1;
-        }
-    }
-    if n == 0 {
-        return CoverAccent { hue: default_hue() };
-    }
-    let average = Color::rgb((r / n) as u8, (g / n) as u8, (b / n) as u8);
-    let hue = if !is_grey(average) {
-        hue_of(average)
-    } else {
-        dominant_hue(&samples).unwrap_or_else(default_hue)
-    };
-    CoverAccent { hue }
-}
-
-// hue of the largest-coverage non-grey color among sampled pixels
-// (bucketed at 4 bits/channel, largest bucket first), or None when
-// every sampled color is (near-)grey
-fn dominant_hue(samples: &[[u8; 3]]) -> Option<f32> {
-    use std::collections::HashMap;
-    let mut buckets: HashMap<u16, (u64, u64, u64, u32)> = HashMap::new();
-    for &[r, g, b] in samples {
-        let key = (((r >> 4) as u16) << 8) | (((g >> 4) as u16) << 4) | (b >> 4) as u16;
-        let e = buckets.entry(key).or_default();
-        e.0 += r as u64;
-        e.1 += g as u64;
-        e.2 += b as u64;
-        e.3 += 1;
-    }
-    let mut entries: Vec<(u16, (u64, u64, u64, u32))> = buckets.into_iter().collect();
-    entries.sort_by(|a, b| b.1.3.cmp(&a.1.3).then_with(|| a.0.cmp(&b.0)));
-    for (_key, (r, g, b, count)) in entries {
-        let rep = Color::rgb(
-            (r / count as u64) as u8,
-            (g / count as u64) as u8,
-            (b / count as u64) as u8,
-        );
-        if !is_grey(rep) {
-            return Some(hue_of(rep));
-        }
-    }
-    None
+fn color_from_argb(argb: u32) -> Color {
+    Color::rgb(
+        ((argb >> 16) & 0xff) as u8,
+        ((argb >> 8) & 0xff) as u8,
+        (argb & 0xff) as u8,
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use material_color_utilities::source_color_from_image;
     use std::io::Cursor;
 
     #[test]
@@ -696,32 +659,16 @@ mod tests {
         let (data, accent) = decode_cover(&buf).unwrap();
         assert_eq!(data.format, ImageFormat::Rgba8Premultiplied);
         assert_eq!(data.pixels.bytes(), &[200, 100, 50, 255, 100, 50, 25, 128]);
-        // the hue comes from the straight-alpha pixels only
-        assert!((accent.hue - hue_of(Color::rgb(200, 100, 50))).abs() < 0.5);
+        // the accent hue follows the crate's extracted source color
+        let source = source_color_from_image(&buf).unwrap();
+        assert!((accent.hue - hue_of(color_from_argb(source))).abs() < 0.01);
         assert!(decode_cover(b"not an image").is_none());
     }
+
     #[test]
-    fn greyscale_average_takes_hue_from_largest_color_else_default() {
-        // 7x1 samples: grey x3, red x2, cyan x2 -> average is exact
-        // grey; the grey bucket is largest but greyscale, and the
-        // red/cyan tie (2 each) breaks by bucket key, so cyan's hue wins
-        let mut px = Vec::new();
-        for p in [
-            [128, 128, 128],
-            [128, 128, 128],
-            [128, 128, 128],
-            [255, 0, 0],
-            [255, 0, 0],
-            [0, 255, 255],
-            [0, 255, 255],
-        ] {
-            px.extend_from_slice(&[p[0], p[1], p[2], 255]);
-        }
-        let cyan = hue_of(Color::rgb(0, 255, 255));
-        assert!((average_rgba(&px, 7, 1).hue - cyan).abs() < 0.5);
-        // purely greyscale cover: no second color, the default hue
-        let grey = [128, 128, 128, 255, 128, 128, 128, 255];
-        assert!((average_rgba(&grey, 2, 1).hue - default_hue()).abs() < 0.5);
+    fn argb_source_color_splits_into_rgb_channels() {
+        let color = color_from_argb(0xFFEB0057);
+        assert_eq!((color.red, color.green, color.blue), (0xEB, 0x00, 0x57));
     }
 
     fn album(i: u32) -> AlbumId {

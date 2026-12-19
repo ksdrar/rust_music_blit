@@ -341,6 +341,9 @@ dependencies = [
 [[package]]
 name = "blit-ui"
 version = "0.1.0"
+dependencies = [
+ "cursor-icon",
+]
 
 [[package]]
 name = "blit-util"
@@ -1979,6 +1982,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fc04a4c58212d57930a24bf47d3fa87485264a3a054e9c10e042eb373573ad3c"
 
 [[package]]
+name = "material-color-utilities"
+version = "0.1.0"
+source = "git+https://github.com/ksdrar/material-color-utilities-rust.git#0b07210f7b9705d77180868d798f32b6284244c9"
+dependencies = [
+ "image",
+ "indexmap",
+]
+
+[[package]]
 name = "maybe-rayon"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3443,6 +3455,7 @@ dependencies = [
  "blit-widget",
  "dioxus-devtools",
  "image",
+ "material-color-utilities",
  "multitag",
  "notify",
  "nucleo-matcher",

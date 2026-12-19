@@ -13,7 +13,7 @@ use crate::{
 };
 
 /// oklch(0.667 0.182 252) bright blue, used when nothing is playing
-pub const DEFAULT_ACCENT: Color = Color::rgb(0x29, 0x96, 0xff);
+pub const DEFAULT_ACCENT: Color = Color::BLACK;
 const ACCENT_TRANSITION: Duration = Duration::from_millis(150);
 
 // OKLCH lightness levels for the theme variants
@@ -154,33 +154,6 @@ fn oklch_to_rgb(lightness: f32, chroma: f32, hue: f32) -> Color {
     let (r, g, b) = oklch_to_linear(lightness, chroma, hue);
     let channel = |v: f32| (linear_to_srgb(v.clamp(0.0, 1.0)) * 255.0).round() as u8;
     Color::rgb(channel(r), channel(g), channel(b))
-}
-
-/// chroma as a fraction (0..=1) of the sRGB gamut maximum at this
-/// color's lightness and hue: a saturation that, unlike raw OKLCH
-/// chroma, is comparable across hues and lightnesses
-pub(crate) fn chroma_fraction(color: Color) -> f32 {
-    let (lightness, chroma, hue) = rgb_to_oklch(color);
-    let max = oklch_max_chroma(lightness, hue);
-    if max <= f32::EPSILON {
-        0.0
-    } else {
-        chroma / max
-    }
-}
-
-// largest OKLCH chroma fitting the sRGB gamut at this lightness/hue
-fn oklch_max_chroma(lightness: f32, hue: f32) -> f32 {
-    let (mut lo, mut hi) = (0.0, 0.4);
-    for _ in 0..24 {
-        let mid = (lo + hi) / 2.0;
-        if oklch_in_gamut(lightness, mid, hue) {
-            lo = mid;
-        } else {
-            hi = mid;
-        }
-    }
-    lo
 }
 
 fn oklch_in_gamut(lightness: f32, chroma: f32, hue: f32) -> bool {
