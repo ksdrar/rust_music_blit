@@ -117,6 +117,8 @@ struct FadeRenderer {
     /// backdrop sampling bind group, reused while the snapshot
     /// slot's texture generation is unchanged
     backdrop: Option<(u64, wgpu::BindGroup)>,
+    /// last frame that prepared a draw, for idle cache pruning
+    last_used: u64,
 }
 
 impl Render for FadeRenderer {
@@ -194,6 +196,7 @@ impl Render for FadeRenderer {
             params,
             buffer,
             backdrop: None,
+            last_used: cx.frame(),
         }
     }
 
@@ -215,6 +218,7 @@ impl Render for FadeRenderer {
             return None;
         };
         let snapshot = cx.recorded_snapshot(slot())?;
+        self.last_used = cx.frame();
         let scale = cx.scale;
         let mut bytes = [0u8; 48];
         let floats = [
@@ -254,5 +258,15 @@ impl Render for FadeRenderer {
             pass.set_bind_group(2, backdrop, &[]);
             pass.draw(0..4, 0..1);
         }
+    }
+
+    fn prune(&mut self, frame: u64, idle_frames: u32) {
+        if frame.saturating_sub(self.last_used) > u64::from(idle_frames) {
+            self.backdrop = None;
+        }
+    }
+
+    fn release(&mut self) {
+        self.backdrop = None;
     }
 }
