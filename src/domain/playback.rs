@@ -12,7 +12,9 @@ pub struct RodioPlayer {
 impl RodioPlayer {
     pub fn open() -> Self {
         match rodio::DeviceSinkBuilder::open_default_sink() {
-            Ok(device) => {
+            Ok(mut device) => {
+                device.log_on_drop(false);
+
                 let sink = rodio::Player::connect_new(device.mixer());
                 Self {
                     _device: Some(device),
