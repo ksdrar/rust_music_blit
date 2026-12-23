@@ -126,11 +126,10 @@ impl blit::Interact<crate::Context> for RightClick {
 
     fn update(&self, _: &mut (), cx: &mut InteractCx<'_, f32>) -> Self::Response {
         let mut found = None;
-        for mut contact in cx.contacts() {
-            if contact.free
-                && contact.phase == Phase::Started
+        for contact in cx.contacts() {
+            if contact.phase == Phase::Started
                 && matches!(contact.source, ContactSource::Mouse(MouseButton::Secondary))
-                && contact.claim()
+                && cx.claim(contact.id)
             {
                 found = Some(contact.position);
             }
@@ -449,23 +448,23 @@ impl blit::Interact<crate::Context> for MenuPress {
             down: None,
             up: None,
         };
-        for mut contact in cx.contacts() {
+        for contact in cx.contacts() {
             let primary = matches!(
                 contact.source,
                 ContactSource::Mouse(MouseButton::Primary) | ContactSource::Touch(_)
             );
-            if !primary || !contact.free {
+            if !primary {
                 continue;
             }
             match contact.phase {
                 Phase::Started => {
-                    if contact.claim() {
+                    if cx.claim(contact.id) {
                         *down_at = Some(contact.position);
                         response.down = Some(contact.position);
                     }
                 }
                 Phase::Ended => {
-                    if contact.claim() && contact.over {
+                    if cx.claim(contact.id) && contact.over {
                         response.up = down_at.map(|_| contact.position);
                     }
                     *down_at = None;

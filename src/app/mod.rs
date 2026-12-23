@@ -7,7 +7,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use blit::{Constraints, Easing, Sides, Size, Tween, Ui};
+use blit::{Constraints, Easing, KeyRoute, KeyboardEvent, Sides, Size, Tween, Ui};
 use blit_desktop::{Application, EventLoopProxy, wgpu};
 use blit_gui::{
     color::Color,
@@ -684,7 +684,7 @@ impl App {
         // with synced lyrics open also arm a one-shot at the next timed
         // line so it advances on time without polling at 10 Hz
         if self.state.player_state.is_playing() || self.play_failed_pending {
-            root.interval(Duration::from_secs(1));
+            root.interval(1.0);
         }
         if self.lyrics_open
             && self.state.player_state.is_playing()
@@ -693,7 +693,7 @@ impl App {
             && lyrics.synced
             && let Some(delay) = crate::domain::lyrics::next_line_delay(&lyrics.lines, position)
         {
-            root.timer(delay).reset();
+            root.timer(delay.as_secs_f32()).reset();
         }
 
         let screen_w = root.screen().size().width;
@@ -733,7 +733,12 @@ impl App {
                 .insert(crate::ui::fade::BackdropCapture);
         }
 
-        if let Some(key) = root.interact(interact::keyboard(handle_key)) {
+        let key = root
+            .keyboard(KeyRoute::Global, |event: KeyboardEvent<'_>| {
+                handle_key(event).is_some()
+            })
+            .and_then(handle_key);
+        if let Some(key) = key {
             self.apply_key(&mut root, key);
         }
 

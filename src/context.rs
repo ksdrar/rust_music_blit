@@ -34,11 +34,6 @@ impl blit::HasFrameStore for Context {
     }
 }
 
-impl blit_widget::Context for Context {
-    const SLOP: f32 = 6.0;
-    const MOUSE_SLOP: f32 = 2.0;
-}
-
 impl blit_widget::Clipboard for Context {
     fn copy(&mut self, text: &str) {
         <DesktopContext<wgpu::Backend> as blit_widget::Clipboard>::copy(&mut self.desktop, text);
@@ -46,10 +41,6 @@ impl blit_widget::Clipboard for Context {
 
     fn request_paste(&mut self) {
         <DesktopContext<wgpu::Backend> as blit_widget::Clipboard>::request_paste(&mut self.desktop);
-    }
-
-    fn paste(&self) -> Option<&str> {
-        <DesktopContext<wgpu::Backend> as blit_widget::Clipboard>::paste(&self.desktop)
     }
 }
 

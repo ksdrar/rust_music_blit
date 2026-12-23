@@ -488,9 +488,11 @@ fn progress_bar(ui: Ui<'_, crate::Context>, progress: f32) -> Option<(f32, bool)
 
     let pointer_fraction = press
         .contact
-        .and_then(|contact| container.contact_position(contact))
+        .and_then(|contact| container.contact(contact))
         .zip(area)
-        .map(|(position, area)| ((position.x - area.x) / area.width.max(1.0)).clamp(0.0, 1.0));
+        .map(|(contact, area)| {
+            ((contact.position.x - area.x) / area.width.max(1.0)).clamp(0.0, 1.0)
+        });
 
     let percent = pointer_fraction.unwrap_or(progress).clamp(0.0, 1.0);
 
@@ -554,10 +556,10 @@ fn volume_bar(ui: Ui<'_, crate::Context>, volume: f32, muted: bool) -> Option<f3
 
     let pointer_fraction = press
         .contact
-        .and_then(|contact| container.contact_position(contact))
+        .and_then(|contact| container.contact(contact))
         .zip(area)
-        .map(|(position, area)| {
-            ((position.x - area.x - 7.0) / (area.width - 14.0).max(1.0)).clamp(0.0, 1.0)
+        .map(|(contact, area)| {
+            ((contact.position.x - area.x - 7.0) / (area.width - 14.0).max(1.0)).clamp(0.0, 1.0)
         });
 
     let percent = pointer_fraction.unwrap_or(volume).clamp(0.0, 1.0);

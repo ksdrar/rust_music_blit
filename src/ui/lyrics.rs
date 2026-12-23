@@ -296,8 +296,9 @@ pub fn build_lyrics(
             let mut seeked = false;
             if press.clicked
                 && let Some(contact) = press.contact
-                && let Some(pos) = viewport.contact_position(contact)
+                && let Some(contact) = viewport.contact(contact)
                 && let Some(area) = viewport.area()
+                && let pos = contact.position
             {
                 let content_y = center - viewport_h / 2.0 + (pos.y - area.y);
                 if let Some(i) = paragraph_at(layout, content_y)
